@@ -693,3 +693,204 @@ function drawKingdomFlag(tile, animProgress = 1) {
   ctx.stroke();
 
   ctx.fillStyle = f.flag;
+  ctx.beginPath();
+  ctx.moveTo(0, -10);
+  ctx.lineTo(11, -6);
+  ctx.lineTo(0, -2);
+  ctx.closePath();
+  ctx.fill();
+
+  if (animProgress < 1) {
+    ctx.strokeStyle = `rgba(253, 224, 71, ${1 - animProgress})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 6, animProgress * 16, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+// 쿼터뷰 입체 육각형 타일 그리기 (윗면 + 입체 두께)
+function drawIsoHex(tile, isSelected, isTargetable) {
+  const f = FACTIONS[tile.owner];
+  const r = hexRadius - 1.5;
+  const depth = Math.max(5, hexRadius * 0.22); // 입체 받침 두께
+
+  const pts = [];
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 180) * (60 * i - 30);
+    pts.push({
+      x: tile.x + r * Math.cos(angle),
+      y: tile.y + r * Math.sin(angle) * ISO_TILT
+    });
+  }
+
+  // 1. 아래쪽 입체 받침 두께 (어두운 옆면)
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  ctx.lineTo(pts[1].x, pts[1].y);
+  ctx.lineTo(pts[2].x, pts[2].y);
+  ctx.lineTo(pts[2].x, pts[2].y + depth);
+  ctx.lineTo(pts[1].x, pts[1].y + depth);
+  ctx.lineTo(pts[0].x, pts[0].y + depth);
+  ctx.closePath();
+  ctx.fillStyle = f.side;
+  ctx.fill();
+
+  // 2. 육각형 윗면
+  ctx.beginPath();
+  pts.forEach((p, idx) => {
+    if (idx === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  });
+  ctx.closePath();
+
+  ctx.fillStyle = f.top;
+  ctx.fill();
+
+  // 3. 테두리 강조
+  ctx.save();
+  if (isSelected) {
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = "#fef08a";
+  } else if (isTargetable) {
+    ctx.lineWidth = 3;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = "#ffffff";
+  } else {
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = f.stroke;
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 60fps 렌더링 루프 (위쪽 행부터 아래쪽 행 순으로 그려 3D 원근 겹침 처리)
+function renderLoop() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  ctx.clearRect(0, 0, rect.width, rect.height);
+
+  const selected = tiles.find((t) => t.id === selectedTileId);
+
+  for (let i = flagAnimations.length - 1; i >= 0; i--) {
+    flagAnimations[i].progress += 0.045;
+    if (flagAnimations[i].progress >= 1) {
+      flagAnimations.splice(i, 1);
+    }
+  }
+
+  // 1단계: 모든 타일 바닥면 먼저 그리기
+  tiles.forEach((tile) => {
+    const isSelected = selected && tile.id === selected.id;
+    const isTargetable =
+      currentTurn === 0 &&
+      !isAnimating &&
+      selected &&
+      tile.owner !== selected.owner &&
+      isAdjacent(selected, tile);
+    drawIsoHex(tile, isSelected, isTargetable);
+  });
+
+  // 2단계: 위쪽(r 작은) 타일부터 아래쪽 타일 순으로 주사위 타워와 깃발 그리기 (겹침 자연스럽게)
+  const sortedTiles = [...tiles].sort((a, b) => a.r - b.r);
+  sortedTiles.forEach((tile) => {
+    drawDiceTower(tile);
+    const activeFlag = flagAnimations.find((fa) => fa.tileId === tile.id);
+    drawKingdomFlag(tile, activeFlag ? activeFlag.progress : 1);
+  });
+
+  // 3단계: 돌격하는 작은 고양이 병사들
+  for (const cat of catSoldiers) {
+    if (cat.progress <= 0) continue;
+    const t = cat.progress;
+    const curX = cat.startX + (cat.targetX - cat.startX) * t;
+    const jumpHeight = Math.sin(t * Math.PI * 2) * 8;
+    const curY = cat.startY + (cat.targetY - cat.startY) * t - Math.abs(jumpHeight);
+    drawMiniCat(curX, curY, Math.max(6, hexRadius * 0.24), FACTIONS[cat.owner]);
+  }
+
+  // 4단계: 충돌 솜방망이 먼지
+  for (let i = dustParticles.length - 1; i >= 0; i--) {
+    const p = dustParticles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= 0.05;
+    if (p.life <= 0) {
+      dustParticles.splice(i, 1);
+      continue;
+    }
+    ctx.save();
+    ctx.fillStyle = `rgba(254, 243, 199, ${p.life})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4 * p.life, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  requestAnimationFrame(renderLoop);
+}
+
+// 쿼터뷰 타원 거리를 보정한 터치 판정
+canvas.addEventListener("pointerdown", (e) => {
+  if (currentTurn !== 0 || isGameOver || isAnimating) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const tapX = e.clientX - rect.left;
+  const tapY = e.clientY - rect.top;
+
+  let tapped = null;
+  let minDist = hexRadius * 0.94;
+  for (const t of tiles) {
+    const dx = tapX - t.x;
+    const dy = (tapY - t.y) / ISO_TILT;
+    const dist = Math.hypot(dx, dy);
+    if (dist < minDist) {
+      minDist = dist;
+      tapped = t;
+    }
+  }
+
+  if (!tapped) {
+    selectedTileId = null;
+    return;
+  }
+
+  const currentSelected = tiles.find((t) => t.id === selectedTileId);
+
+  if (
+    currentSelected &&
+    tapped.owner !== 0 &&
+    isAdjacent(currentSelected, tapped)
+  ) {
+    resolveBattle(currentSelected, tapped);
+    return;
+  }
+
+  if (tapped.owner === 0) {
+    if (tapped.dice < 2) {
+      selectedTileId = null;
+      statusMsg.textContent = "주사위가 1층인 영토는 출격할 수 없습니다";
+    } else {
+      selectedTileId = tapped.id;
+      playTone("meow");
+      statusMsg.textContent = `냥! 주사위 ${tapped.dice}층 선택 → 흰색 점선 적 영토 터치!`;
+    }
+  } else {
+    selectedTileId = null;
+    statusMsg.textContent = `${FACTIONS[tapped.owner].name} 영토입니다. 치즈냥 영토를 먼저 누르세요`;
+  }
+});
+
+endTurnBtn.addEventListener("click", () => {
+  if (isGameOver) {
+    initMap();
+    return;
+  }
+  if (currentTurn !== 0 || isAnimating) return;
+  runAllAITurns();
+});
+
+window.addEventListener("resize", resizeCanvas);
+initMap();
+requestAnimationFrame(renderLoop);
