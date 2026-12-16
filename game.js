@@ -22,23 +22,51 @@ const COLS = 6;
 const ROWS = 8;
 const MAX_DICE = 8;
 const PLAYER_COUNT = 4;
+const ISO_TILT = 0.76; // 쿼터뷰 기울기 비율
 
-// 4대 고양이 왕국 세력 정의
+// 명확하게 구분되는 4대 고양이 왕국 컬러 팔레트
 const FACTIONS = [
-  { id: 0, name: "치즈냥", fill: "#d97706", stroke: "#fde68a", catColor: "#fbbf24", earColor: "#92400e" },
-  { id: 1, name: "깜냥", fill: "#dc2626", stroke: "#fca5a5", catColor: "#1f2937", earColor: "#f87171" },
-  { id: 2, name: "풀숲냥", fill: "#15803d", stroke: "#86efac", catColor: "#ecfdf5", earColor: "#166534" },
-  { id: 3, name: "보라냥", fill: "#7e22ce", stroke: "#d8b4fe", catColor: "#e9d5ff", earColor: "#581c87" }
+  {
+    id: 0,
+    name: "치즈냥",
+    top: "#f59e0b",
+    side: "#92400e",
+    stroke: "#fef08a",
+    catBody: "#fbbf24",
+    catEar: "#78350f",
+    flag: "#fef08a"
+  },
+  {
+    id: 1,
+    name: "루비냥",
+    top: "#ef4444",
+    side: "#7f1d1d",
+    stroke: "#fecaca",
+    catBody: "#f87171",
+    catEar: "#7f1d1d",
+    flag: "#fecaca"
+  },
+  {
+    id: 2,
+    name: "에메랄드냥",
+    top: "#10b981",
+    side: "#064e3b",
+    stroke: "#a7f3d0",
+    catBody: "#34d399",
+    catEar: "#064e3b",
+    flag: "#a7f3d0"
+  },
+  {
+    id: 3,
+    name: "코발트냥",
+    top: "#6366f1",
+    side: "#312e81",
+    stroke: "#c7d2fe",
+    catBody: "#818cf8",
+    catEar: "#312e81",
+    flag: "#c7d2fe"
+  }
 ];
-
-const PIP_PATTERNS = {
-  1: [[0, 0]],
-  2: [[-0.25, -0.25], [0.25, 0.25]],
-  3: [[-0.26, -0.26], [0, 0], [0.26, 0.26]],
-  4: [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]],
-  5: [[-0.26, -0.26], [0.26, -0.26], [0, 0], [-0.26, 0.26], [0.26, 0.26]],
-  6: [[-0.25, -0.26], [0.25, -0.26], [-0.25, 0], [0.25, 0], [-0.25, 0.26], [0.25, 0.26]]
-};
 
 let tiles = [];
 let selectedTileId = null;
@@ -46,11 +74,10 @@ let currentTurn = 0;
 let isGameOver = false;
 let isAnimating = false;
 let soundEnabled = true;
-let hexRadius = 28;
+let hexRadius = 30;
 let offsetX = 0;
 let offsetY = 0;
 
-// 돌격하는 고양이 병사 파티클 & 깃발 꽂기 애니메이션 목록
 let catSoldiers = [];
 let flagAnimations = [];
 let dustParticles = [];
@@ -73,7 +100,6 @@ function playTone(type) {
     gain.connect(audioCtx.destination);
 
     if (type === "meow") {
-      // 짧은 "냥!" 효과음
       osc.type = "triangle";
       osc.frequency.setValueAtTime(520, now);
       osc.frequency.exponentialRampToValueAtTime(780, now + 0.06);
@@ -91,7 +117,6 @@ function playTone(type) {
       osc.start(now);
       osc.stop(now + 0.24);
     } else if (type === "win") {
-      // 점령 + 깃발 꽂기 팡파르
       osc.type = "triangle";
       osc.frequency.setValueAtTime(523, now);
       osc.frequency.setValueAtTime(659, now + 0.08);
@@ -159,8 +184,7 @@ function initMap() {
       r: pos.r,
       c: pos.c,
       owner: owners[idx],
-      dice: Math.floor(Math.random() * 3) + 2,
-      flagScale: 1,
+      dice: Math.floor(Math.random() * 4) + 1, // 1~4층 시작
       x: 0,
       y: 0
     });
@@ -168,10 +192,11 @@ function initMap() {
 
   updateTurnUI();
   updateFactionUI();
-  statusMsg.textContent = "🐾 주사위 2개 이상인 치즈냥 영토를 터치하세요";
+  statusMsg.textContent = "🐾 주사위 2층 이상인 치즈냥 영토를 터치하세요";
   resizeCanvas();
 }
 
+// 2. 쿼터뷰 시점 좌표 계산 (Y축 압축 + 위쪽 타워 공간 확보)
 function resizeCanvas() {
   const rect = canvas.parentElement.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -179,18 +204,18 @@ function resizeCanvas() {
   canvas.height = rect.height * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  const maxHexW = rect.width / (COLS + 0.8);
+  const maxHexW = rect.width / (COLS + 0.7);
   const hexRFromW = maxHexW / Math.sqrt(3);
-  const hexRFromH = rect.height / (ROWS * 1.5 + 0.8);
-  hexRadius = Math.min(hexRFromW, hexRFromH, 42);
+  const hexRFromH = (rect.height - 28) / ((ROWS * 1.5 + 1.2) * ISO_TILT);
+  hexRadius = Math.min(hexRFromW, hexRFromH, 44);
 
   const hexW = Math.sqrt(3) * hexRadius;
-  const hexH = 1.5 * hexRadius;
+  const hexH = 1.5 * hexRadius * ISO_TILT;
   const totalW = hexW * COLS + hexW * 0.5;
-  const totalH = hexH * (ROWS - 1) + hexRadius * 2;
+  const totalH = hexH * (ROWS - 1) + hexRadius * 2 * ISO_TILT;
 
   offsetX = (rect.width - totalW) / 2 + hexW * 0.5;
-  offsetY = (rect.height - totalH) / 2 + hexRadius;
+  offsetY = (rect.height - totalH) / 2 + hexRadius * ISO_TILT + 14;
 
   tiles.forEach((t) => {
     const rowShift = t.r % 2 === 1 ? hexW * 0.5 : 0;
@@ -303,12 +328,11 @@ function updateBattleVisual(atkOwner, atkSum, defOwner, defSum) {
   const total = atkSum + defSum || 1;
   const atkPct = Math.round((atkSum / total) * 100);
   bvAtkBar.style.width = `${atkPct}%`;
-  bvAtkBar.style.background = FACTIONS[atkOwner].fill;
+  bvAtkBar.style.background = FACTIONS[atkOwner].top;
   bvDefBar.style.width = `${100 - atkPct}%`;
-  bvDefBar.style.background = FACTIONS[defOwner].fill;
+  bvDefBar.style.background = FACTIONS[defOwner].top;
 }
 
-// 주사위 합계만큼 작은 고양이 병사들이 돌격하는 애니메이션
 async function animateCatCharge(attacker, defender, atkSum, defSum) {
   isAnimating = true;
   playTone("charge");
@@ -318,7 +342,6 @@ async function animateCatCharge(attacker, defender, atkSum, defSum) {
 
   catSoldiers = [];
 
-  // 공격 측 고양이 병사 생성 (주사위 합계 수만큼 튀어나옴)
   for (let i = 0; i < atkVisualCount; i++) {
     const spreadAngle = ((i / Math.max(1, atkVisualCount - 1)) - 0.5) * 1.1;
     const baseAngle = Math.atan2(defender.y - attacker.y, defender.x - attacker.x);
@@ -329,20 +352,19 @@ async function animateCatCharge(attacker, defender, atkSum, defSum) {
       startY: attacker.y + Math.sin(baseAngle + Math.PI / 2) * spreadAngle * 18,
       targetX: defender.x + Math.cos(baseAngle + spreadAngle) * offsetDist,
       targetY: defender.y + Math.sin(baseAngle + spreadAngle) * offsetDist,
-      delay: i * 0.03,
+      delay: i * 0.028,
       progress: 0
     });
   }
 
-  // 방어 측 고양이 병사도 영토 안에서 응전
   for (let i = 0; i < defVisualCount; i++) {
     const angle = (Math.PI * 2 * i) / Math.max(1, defVisualCount);
     catSoldiers.push({
       owner: defender.owner,
       startX: defender.x,
       startY: defender.y,
-      targetX: defender.x + Math.cos(angle) * 11,
-      targetY: defender.y + Math.sin(angle) * 11,
+      targetX: defender.x + Math.cos(angle) * 10,
+      targetY: defender.y + Math.sin(angle) * 10,
       delay: i * 0.025,
       progress: 0
     });
@@ -371,7 +393,6 @@ async function animateCatCharge(attacker, defender, atkSum, defSum) {
     requestAnimationFrame(step);
   });
 
-  // 충돌 솜방망이 먼지 파티클 생성
   for (let i = 0; i < 8; i++) {
     const ang = (Math.PI * 2 * i) / 8;
     dustParticles.push({
@@ -388,7 +409,6 @@ async function animateCatCharge(attacker, defender, atkSum, defSum) {
   isAnimating = false;
 }
 
-// 전투 실행 (고양이 돌격 -> 승패 판정 -> 승리 시 깃발 꽂기!)
 async function resolveBattle(attacker, defender) {
   const atkOwner = attacker.owner;
   const defOwner = defender.owner;
@@ -396,7 +416,7 @@ async function resolveBattle(attacker, defender) {
   const def = rollDice(defender.dice);
 
   updateBattleVisual(atkOwner, atk.sum, defOwner, def.sum);
-  statusMsg.textContent = `${FACTIONS[atkOwner].name} 고양이 ${atk.sum}마리 돌격! vs ${FACTIONS[defOwner].name} ${def.sum}마리`;
+  statusMsg.textContent = `${FACTIONS[atkOwner].name} ${atk.sum}마리 돌격! vs ${FACTIONS[defOwner].name} ${def.sum}마리`;
 
   await animateCatCharge(attacker, defender, atk.sum, def.sum);
 
@@ -409,7 +429,6 @@ async function resolveBattle(attacker, defender) {
     defender.dice = movingDice;
     selectedTileId = null;
 
-    // 깃발 꽂기 애니메이션 트리거!
     flagAnimations.push({
       tileId: defender.id,
       owner: atkOwner,
@@ -417,13 +436,13 @@ async function resolveBattle(attacker, defender) {
     });
 
     playTone("win");
-    statusMsg.textContent = `🚩 ${FACTIONS[atkOwner].name} 점령 성공! [${atk.rolls.join("+")}=${atk.sum}] vs [${def.rolls.join("+")}=${def.sum}]`;
+    statusMsg.textContent = `🚩 ${FACTIONS[atkOwner].name} 점령! [${atk.rolls.join("+")}=${atk.sum}] vs [${def.rolls.join("+")}=${def.sum}]`;
   } else {
     attacker.dice = 1;
     selectedTileId = null;
 
     playTone("lose");
-    statusMsg.textContent = `🛡️ ${FACTIONS[defOwner].name} 방어 성공! [${atk.rolls.join("+")}=${atk.sum}] vs [${def.rolls.join("+")}=${def.sum}]`;
+    statusMsg.textContent = `🛡️ ${FACTIONS[defOwner].name} 방어! [${atk.rolls.join("+")}=${atk.sum}] vs [${def.rolls.join("+")}=${def.sum}]`;
   }
 
   updateFactionUI();
@@ -437,7 +456,7 @@ function checkGameOver() {
   if (enemyCount === 0) {
     isGameOver = true;
     turnBadge.textContent = "👑 고양이 대왕!";
-    turnBadge.style.background = "#16a34a";
+    turnBadge.style.background = "#10b981";
     statusMsg.textContent = "🚩 모든 영토에 치즈냥 왕국 깃발을 꽂았습니다!";
     endTurnBtn.textContent = "🐾 새 게임 시작";
     endTurnBtn.disabled = false;
@@ -447,7 +466,7 @@ function checkGameOver() {
   if (myCount === 0) {
     isGameOver = true;
     turnBadge.textContent = "패배...";
-    turnBadge.style.background = "#dc2626";
+    turnBadge.style.background = "#ef4444";
     statusMsg.textContent = "치즈냥 왕국이 모든 영토를 잃었습니다. 다시 도전하세요!";
     endTurnBtn.textContent = "🐾 새 게임 시작";
     endTurnBtn.disabled = false;
@@ -513,7 +532,7 @@ function updateTurnUI() {
   if (isGameOver) return;
   const f = FACTIONS[currentTurn];
   turnBadge.textContent = currentTurn === 0 ? "🐾 내 턴" : `${f.name} 턴`;
-  turnBadge.style.background = f.fill;
+  turnBadge.style.background = f.top;
 
   if (currentTurn === 0) {
     endTurnBtn.textContent = "🐾 턴 종료 (간식 보급)";
@@ -533,18 +552,96 @@ function updateFactionUI() {
     if (currentTurn === f.id && !isGameOver) chip.classList.add("active");
     if (count === 0) chip.classList.add("eliminated");
 
-    chip.innerHTML = `<span class="faction-dot" style="background:${f.fill}"></span><span>${f.name} ${count}</span>`;
+    chip.innerHTML = `<span class="faction-dot" style="background:${f.top}"></span><span>${f.name} ${count}</span>`;
     factionListEl.appendChild(chip);
   });
 }
 
-// 작은 고양이 병사 그리기 (귀 2개 + 동그란 얼굴 + 눈)
+// 입체 주사위 블록 1개 그리기 (쿼터뷰 3면: 윗면, 앞면, 옆면)
+function drawIsoDieCube(cx, cy, w, h, d, isTopOfStack) {
+  ctx.save();
+
+  // 1. 윗면 (밝은 크림색)
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - d);
+  ctx.lineTo(cx + w * 0.5, cy);
+  ctx.lineTo(cx, cy + d);
+  ctx.lineTo(cx - w * 0.5, cy);
+  ctx.closePath();
+  ctx.fillStyle = "#fffbeb";
+  ctx.fill();
+  ctx.strokeStyle = "#d97706";
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  // 2. 왼쪽 앞면
+  ctx.beginPath();
+  ctx.moveTo(cx - w * 0.5, cy);
+  ctx.lineTo(cx, cy + d);
+  ctx.lineTo(cx, cy + d + h);
+  ctx.lineTo(cx - w * 0.5, cy + h);
+  ctx.closePath();
+  ctx.fillStyle = "#fef3c7";
+  ctx.fill();
+  ctx.stroke();
+
+  // 3. 오른쪽 옆면 (그림자)
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + d);
+  ctx.lineTo(cx + w * 0.5, cy);
+  ctx.lineTo(cx + w * 0.5, cy + h);
+  ctx.lineTo(cx, cy + d + h);
+  ctx.closePath();
+  ctx.fillStyle = "#fde68a";
+  ctx.fill();
+  ctx.stroke();
+
+  // 맨 위층 주사위 윗면에는 주사위 눈(점) 찍기
+  if (isTopOfStack) {
+    ctx.fillStyle = "#92400e";
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(1.3, w * 0.11), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+// 2줄 × 최대 4층 높이 타워 형태로 주사위 개수 표현 (1~8개)
+function drawDiceTower(tile) {
+  const count = tile.dice;
+  const cubeW = Math.max(10, hexRadius * 0.44);
+  const cubeD = cubeW * 0.36; // 윗면 다이아몬드 세로 반경
+  const cubeH = Math.max(5.5, hexRadius * 0.24); // 주사위 1층 높이
+
+  // 1~4층: 왼쪽 기둥(col 0), 5~8층: 오른쪽 기둥(col 1)
+  const col0Count = Math.min(4, count);
+  const col1Count = Math.max(0, count - 4);
+
+  const baseY = tile.y + hexRadius * 0.24;
+  const col0X = tile.x - cubeW * 0.44;
+  const col1X = tile.x + cubeW * 0.44;
+
+  // 왼쪽 기둥 (1~4층 아래에서 위로 쌓기)
+  for (let floor = 0; floor < col0Count; floor++) {
+    const cy = baseY - floor * cubeH;
+    const isTop = floor === col0Count - 1;
+    drawIsoDieCube(col0X, cy, cubeW, cubeH, cubeD, isTop);
+  }
+
+  // 오른쪽 기둥 (5~8층 아래에서 위로 쌓기)
+  for (let floor = 0; floor < col1Count; floor++) {
+    const cy = baseY - floor * cubeH;
+    const isTop = floor === col1Count - 1;
+    drawIsoDieCube(col1X, cy, cubeW, cubeH, cubeD, isTop);
+  }
+}
+
 function drawMiniCat(x, y, size, faction) {
   ctx.save();
   ctx.translate(x, y);
 
-  // 왼쪽/오른쪽 뾰족 귀
-  ctx.fillStyle = faction.earColor;
+  ctx.fillStyle = faction.catEar;
   ctx.beginPath();
   ctx.moveTo(-size * 0.85, -size * 0.25);
   ctx.lineTo(-size * 0.55, -size * 1.15);
@@ -559,8 +656,7 @@ function drawMiniCat(x, y, size, faction) {
   ctx.closePath();
   ctx.fill();
 
-  // 고양이 얼굴
-  ctx.fillStyle = faction.catColor;
+  ctx.fillStyle = faction.catBody;
   ctx.beginPath();
   ctx.arc(0, 0, size * 0.85, 0, Math.PI * 2);
   ctx.fill();
@@ -568,8 +664,7 @@ function drawMiniCat(x, y, size, faction) {
   ctx.strokeStyle = "#1c1917";
   ctx.stroke();
 
-  // 눈 두 개
-  ctx.fillStyle = faction.id === 1 ? "#fde047" : "#1c1917";
+  ctx.fillStyle = "#1c1917";
   ctx.beginPath();
   ctx.arc(-size * 0.3, -size * 0.05, size * 0.14, 0, Math.PI * 2);
   ctx.arc(size * 0.3, -size * 0.05, size * 0.14, 0, Math.PI * 2);
@@ -578,20 +673,18 @@ function drawMiniCat(x, y, size, faction) {
   ctx.restore();
 }
 
-// 영토 우측 상단에 왕국 깃발 그리기 (점령 직후 위에서 꽂히는 연출 포함)
 function drawKingdomFlag(tile, animProgress = 1) {
   const f = FACTIONS[tile.owner];
   const dropOffset = (1 - animProgress) * -22;
   const scale = animProgress < 1 ? 0.8 + Math.sin(animProgress * Math.PI) * 0.45 : 1;
 
-  const fx = tile.x + hexRadius * 0.44;
-  const fy = tile.y - hexRadius * 0.36 + dropOffset;
+  const fx = tile.x + hexRadius * 0.48;
+  const fy = tile.y - hexRadius * 0.24 * ISO_TILT + dropOffset;
 
   ctx.save();
   ctx.translate(fx, fy);
   ctx.scale(scale, scale);
 
-  // 깃대
   ctx.strokeStyle = "#fef3c7";
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -599,234 +692,4 @@ function drawKingdomFlag(tile, animProgress = 1) {
   ctx.lineTo(0, -10);
   ctx.stroke();
 
-  // 삼각 깃발 천
-  ctx.fillStyle = f.stroke;
-  ctx.beginPath();
-  ctx.moveTo(0, -10);
-  ctx.lineTo(11, -6);
-  ctx.lineTo(0, -2);
-  ctx.closePath();
-  ctx.fill();
-
-  // 깃발 꽂힐 때 바닥 파동 링
-  if (animProgress < 1) {
-    ctx.strokeStyle = `rgba(253, 224, 71, ${1 - animProgress})`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 6, animProgress * 16, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
-function drawSingleDie(cx, cy, size, pips, bgColor = "#fffbeb", dotColor = "#451a03") {
-  const half = size / 2;
-  const r = Math.max(3, size * 0.2);
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(cx - half, cy - half, size, size, r);
-  ctx.fillStyle = bgColor;
-  ctx.fill();
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = "#f59e0b";
-  ctx.stroke();
-
-  const clampedPips = Math.max(1, Math.min(6, pips));
-  const pattern = PIP_PATTERNS[clampedPips];
-  const pipRadius = Math.max(1.5, size * 0.095);
-
-  ctx.fillStyle = dotColor;
-  for (const [ox, oy] of pattern) {
-    ctx.beginPath();
-    ctx.arc(cx + ox * size, cy + oy * size, pipRadius, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-function drawTileDice(tile) {
-  const count = tile.dice;
-  const dieSize = Math.max(13, Math.min(hexRadius * 0.85, 25));
-
-  if (count <= 6) {
-    drawSingleDie(tile.x - 2, tile.y + 3, dieSize, count);
-  } else {
-    const subSize = dieSize * 0.76;
-    drawSingleDie(tile.x - subSize * 0.42, tile.y + 1, subSize, 6, "#fffbeb", "#451a03");
-    drawSingleDie(tile.x + subSize * 0.22, tile.y + 5, subSize, count - 6, "#fef08a", "#78350f");
-
-    ctx.save();
-    ctx.fillStyle = "#451a03";
-    ctx.beginPath();
-    ctx.arc(tile.x - dieSize * 0.48, tile.y - dieSize * 0.35, Math.max(6.5, dieSize * 0.3), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#fde047";
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.fillStyle = "#fde047";
-    ctx.font = `bold ${Math.max(9, Math.round(dieSize * 0.4))}px sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(count, tile.x - dieSize * 0.48, tile.y - dieSize * 0.34);
-    ctx.restore();
-  }
-}
-
-function drawHex(tile, isSelected, isTargetable) {
-  const f = FACTIONS[tile.owner];
-  ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const angle = (Math.PI / 180) * (60 * i - 30);
-    const px = tile.x + (hexRadius - 2) * Math.cos(angle);
-    const py = tile.y + (hexRadius - 2) * Math.sin(angle);
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-
-  ctx.fillStyle = f.fill;
-  ctx.fill();
-
-  ctx.save();
-  if (isSelected) {
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = "#fde047";
-  } else if (isTargetable) {
-    ctx.lineWidth = 3;
-    ctx.setLineDash([5, 4]);
-    ctx.strokeStyle = "#ffffff";
-  } else {
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = f.stroke;
-  }
-  ctx.stroke();
-  ctx.restore();
-
-  drawTileDice(tile);
-
-  // 깃발 애니메이션 상태 확인 후 그리기
-  const activeFlag = flagAnimations.find((fa) => fa.tileId === tile.id);
-  drawKingdomFlag(tile, activeFlag ? activeFlag.progress : 1);
-}
-
-// 메인 애니메이션 렌더링 루프 (60fps)
-function renderLoop() {
-  const rect = canvas.parentElement.getBoundingClientRect();
-  ctx.clearRect(0, 0, rect.width, rect.height);
-
-  const selected = tiles.find((t) => t.id === selectedTileId);
-
-  // 깃발 꽂기 애니메이션 진행 업데이트
-  for (let i = flagAnimations.length - 1; i >= 0; i--) {
-    flagAnimations[i].progress += 0.045;
-    if (flagAnimations[i].progress >= 1) {
-      flagAnimations.splice(i, 1);
-    }
-  }
-
-  // 타일 그리기
-  tiles.forEach((tile) => {
-    const isSelected = selected && tile.id === selected.id;
-    const isTargetable =
-      currentTurn === 0 &&
-      !isAnimating &&
-      selected &&
-      tile.owner !== selected.owner &&
-      isAdjacent(selected, tile);
-    drawHex(tile, isSelected, isTargetable);
-  });
-
-  // 돌격하는 작은 고양이 병사들 그리기 (포물선 점프 포함)
-  for (const cat of catSoldiers) {
-    if (cat.progress <= 0) continue;
-    const t = cat.progress;
-    const curX = cat.startX + (cat.targetX - cat.startX) * t;
-    const jumpHeight = Math.sin(t * Math.PI * 2) * 7;
-    const curY = cat.startY + (cat.targetY - cat.startY) * t - Math.abs(jumpHeight);
-    drawMiniCat(curX, curY, Math.max(6, hexRadius * 0.24), FACTIONS[cat.owner]);
-  }
-
-  // 충돌 솜방망이 먼지 그리기
-  for (let i = dustParticles.length - 1; i >= 0; i--) {
-    const p = dustParticles[i];
-    p.x += p.vx;
-    p.y += p.vy;
-    p.life -= 0.05;
-    if (p.life <= 0) {
-      dustParticles.splice(i, 1);
-      continue;
-    }
-    ctx.save();
-    ctx.fillStyle = `rgba(254, 243, 199, ${p.life})`;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 4 * p.life, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  requestAnimationFrame(renderLoop);
-}
-
-canvas.addEventListener("pointerdown", (e) => {
-  if (currentTurn !== 0 || isGameOver || isAnimating) return;
-
-  const rect = canvas.getBoundingClientRect();
-  const tapX = e.clientX - rect.left;
-  const tapY = e.clientY - rect.top;
-
-  let tapped = null;
-  let minDist = hexRadius * 0.92;
-  for (const t of tiles) {
-    const dist = Math.hypot(tapX - t.x, tapY - t.y);
-    if (dist < minDist) {
-      minDist = dist;
-      tapped = t;
-    }
-  }
-
-  if (!tapped) {
-    selectedTileId = null;
-    return;
-  }
-
-  const currentSelected = tiles.find((t) => t.id === selectedTileId);
-
-  if (
-    currentSelected &&
-    tapped.owner !== 0 &&
-    isAdjacent(currentSelected, tapped)
-  ) {
-    resolveBattle(currentSelected, tapped);
-    return;
-  }
-
-  if (tapped.owner === 0) {
-    if (tapped.dice < 2) {
-      selectedTileId = null;
-      statusMsg.textContent = "주사위가 1개인 영토는 출격할 수 없습니다";
-    } else {
-      selectedTileId = tapped.id;
-      playTone("meow");
-      statusMsg.textContent = `냥! 주사위 ${tapped.dice}개 선택 → 흰색 점선 적 영토 터치!`;
-    }
-  } else {
-    selectedTileId = null;
-    statusMsg.textContent = `${FACTIONS[tapped.owner].name} 영토입니다. 치즈냥 영토를 먼저 누르세요`;
-  }
-});
-
-endTurnBtn.addEventListener("click", () => {
-  if (isGameOver) {
-    initMap();
-    return;
-  }
-  if (currentTurn !== 0 || isAnimating) return;
-  runAllAITurns();
-});
-
-window.addEventListener("resize", resizeCanvas);
-initMap();
-requestAnimationFrame(renderLoop);
+  ctx.fillStyle = f.flag;
